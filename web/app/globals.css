@@ -1,0 +1,610 @@
+/* ---------------------------------------------------------------------------
+   prism-viz — the live lab board
+   Design intent: a laboratory instrument, not a dashboard. Deep observatory blue,
+   phosphor traces, hairline bezels, sharp corners. Motion is spent almost entirely
+   on one thing: the oscilloscope traces drawing themselves in when a fact lands.
+   --------------------------------------------------------------------------- */
+
+:root {
+  /* surface */
+  --bg:          #060a11;
+  --bg-panel:    #080d15;
+  --bg-raised:   #0b1119;
+  --rule:        #16202e;
+  --rule-soft:   #101823;
+  --bezel:       #1e2b3d;
+
+  /* type */
+  --dim:         #47576e;
+  --mid:         #7b8da6;
+  --text:        #c7d4e3;
+  --white:       #f2f7fc;
+
+  /* signal — phosphor palette, one hue per instrument */
+  --echo:        #35f0a0;   /* green   — ultrasonic */
+  --ble:         #47cdff;   /* cyan    — radio */
+  --motion:      #ffa62b;   /* amber   — movement */
+  --breath:      #eaf6ff;   /* white-hot — the climax instrument */
+  --kill:        #ff4d5e;   /* red     — killed claims */
+  --live:        var(--echo);
+
+  /* rhythm */
+  --gap: 14px;
+  --pad: 18px;
+
+  /* Type scale — tuned for 1080p read from ~5 m off a projector. Every size derives
+     from --ui, so the whole board can be scaled up at the venue without a rebuild:
+     open the board with ?scale=1.2 if the room turns out to be bigger than expected. */
+  --ui: 1;
+  --t-micro: calc(11px * var(--ui));   /* panel labels, tracked out */
+  --t-small: calc(13px * var(--ui));
+  --t-body:  calc(17px * var(--ui));   /* feed lines */
+  --t-hero:  calc(26px * var(--ui));   /* the plain-language claim on a card */
+  --t-num:   calc(40px * var(--ui));   /* header counters */
+  --t-effect: calc(33px * var(--ui));  /* the measured value on a card */
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;              /* single screen, never scrolls */
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body), ui-monospace, monospace;
+  font-size: var(--t-body);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Atmosphere: a faint vignette + CRT scanlines over the whole screen. Fixed,
+   pointer-events-none, and painted once — costs nothing during the soak. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9000;
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.016) 0px,
+      rgba(255, 255, 255, 0.016) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(ellipse 120% 80% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+.mono-display { font-family: var(--font-display), ui-monospace, monospace; }
+
+/* ---------------------------------------------------------------- app shell */
+
+.shell {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100vh;
+  gap: 0;
+}
+
+.body-grid {
+  display: grid;
+  grid-template-columns: 60fr 40fr;
+  min-height: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.col-left  { display: grid; grid-template-rows: 1fr auto; min-height: 0; min-width: 0; }
+.col-right { display: grid; grid-template-rows: 52fr 48fr; min-height: 0; min-width: 0;
+             border-left: 1px solid var(--rule); }
+
+/* ------------------------------------------------------------------- panels */
+
+.panel {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 0;
+  background: var(--bg-panel);
+}
+.panel + .panel { border-top: 1px solid var(--rule); }
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 11px var(--pad) 10px;
+  border-bottom: 1px solid var(--rule);
+  background: linear-gradient(to bottom, var(--bg-raised), var(--bg-panel));
+}
+
+.panel-label {
+  font-family: var(--font-display), monospace;
+  font-size: var(--t-micro);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--mid);
+}
+.panel-sub {
+  font-size: var(--t-micro);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-left: auto;
+}
+
+/* Instrument bezel: L-shaped corner ticks on each panel. */
+.panel-head::before,
+.panel-head::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 7px;
+  height: 7px;
+  border-top: 1px solid var(--bezel);
+}
+.panel-head::before { left: 0;  border-left: 1px solid var(--bezel); }
+.panel-head::after  { right: 0; border-right: 1px solid var(--bezel); }
+
+.panel-body { min-height: 0; overflow: hidden; }
+
+/* -------------------------------------------------------------------- header */
+
+.header {
+  display: flex;
+  align-items: stretch;
+  background: var(--bg-panel);
+  height: 86px;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--pad);
+  min-width: 260px;
+  border-right: 1px solid var(--rule);
+}
+.brand-name {
+  font-family: var(--font-display), monospace;
+  font-size: calc(26px * var(--ui));
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--white);
+}
+.brand-sub {
+  font-size: var(--t-micro);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-top: 5px;
+}
+
+.counters { display: flex; align-items: stretch; flex: 1; }
+
+.counter {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 22px;
+  border-right: 1px solid var(--rule-soft);
+  min-width: 116px;
+}
+.counter-label {
+  font-size: var(--t-micro);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+.counter-value {
+  font-family: var(--font-display), monospace;
+  font-size: var(--t-num);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text);
+}
+.counter-value.is-verified { color: var(--white); text-shadow: 0 0 18px rgba(53, 240, 160, 0.3); }
+.counter-value.is-killed   { color: var(--kill); }
+.counter-value.is-live     { color: var(--echo); text-shadow: 0 0 18px rgba(53, 240, 160, 0.35); }
+
+/* The counters tick — a brief flash when a number changes is the "institute" feeling. */
+@keyframes tick-flash {
+  0%   { color: var(--echo); text-shadow: 0 0 26px rgba(53, 240, 160, 0.8); }
+  100% { }
+}
+.counter-value.ticked { animation: tick-flash 620ms var(--ease); }
+
+.link-state {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-left: auto;
+  padding: 0 var(--pad);
+  border-left: 1px solid var(--rule);
+  font-size: var(--t-micro);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.link-dot {
+  width: 8px; height: 8px;
+  background: var(--kill);
+  border-radius: 50%;
+}
+.link-state.up .link-dot {
+  background: var(--echo);
+  box-shadow: 0 0 10px var(--echo);
+  animation: pulse 2.4s ease-in-out infinite;
+}
+.link-state.up { color: var(--mid); }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+/* --------------------------------------------------------------- fact board */
+
+.board-scroll {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(288px, 1fr));
+  gap: var(--gap);
+  padding: var(--gap);
+  align-content: start;
+}
+
+.card {
+  position: relative;
+  background: var(--bg-raised);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--accent, var(--echo));
+  padding: 12px 15px 9px;
+  display: grid;
+  grid-template-rows: auto auto auto 1fr auto;
+  gap: 7px;
+  min-height: 0;
+  animation: card-in 620ms var(--ease) both;
+}
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+/* the left rail flares phosphor as the fact lands, then settles */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -2px;
+  width: 2px;
+  background: var(--accent, var(--echo));
+  animation: rail-flare 1500ms var(--ease) both;
+}
+@keyframes rail-flare {
+  0%   { box-shadow: 0 0 26px 3px var(--accent); opacity: 1; }
+  100% { box-shadow: 0 0 0 0 transparent; opacity: 1; }
+}
+
+.card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--t-micro);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.card-id { color: var(--mid); }
+.card-instrument {
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  padding: 2px 7px;
+}
+.card-agent { margin-left: auto; }
+
+.card-claim {
+  font-size: var(--t-hero);
+  line-height: 1.22;
+  color: var(--white);
+  letter-spacing: -0.005em;
+}
+.card-statement {
+  font-size: var(--t-small);
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.card-figures { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+
+.effect {
+  font-family: var(--font-display), monospace;
+  font-size: var(--t-effect);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.effect-unit { font-size: calc(16px * var(--ui)); color: var(--mid); margin-left: 5px; }
+.effect-ci   { font-size: var(--t-micro); color: var(--dim); margin-top: 5px; letter-spacing: 0.08em; }
+
+.badge {
+  font-size: var(--t-micro);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 4px 8px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.badge.pass { color: var(--echo); border-color: color-mix(in srgb, var(--echo) 40%, transparent); }
+.badge.fail { color: var(--kill); border-color: color-mix(in srgb, var(--kill) 55%, transparent);
+              background: color-mix(in srgb, var(--kill) 10%, transparent); }
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  padding-top: 7px;
+  border-top: 1px solid var(--rule-soft);
+  font-size: var(--t-micro);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+  white-space: nowrap;
+}
+/* the statistic yields first when a card is narrow — the verifier count never wraps */
+.card-stat {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pips { display: flex; gap: 4px; flex: none; }
+.pip {
+  width: 7px; height: 7px;
+  border: 1px solid var(--echo);
+  background: var(--echo);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--echo) 60%, transparent);
+}
+.pip.empty { background: transparent; border-color: var(--rule); box-shadow: none; }
+.card-stat { margin-left: auto; color: var(--mid); }
+.card-verifiers { flex: none; }
+
+/* ---------------------------------------------- the scope trace (signature) */
+
+.scope {
+  width: 100%;
+  height: 104px;
+  display: block;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.012), transparent);
+}
+
+/* pathLength="1" lets one dasharray value work for every trace length */
+.scope-trace {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: sweep-in 900ms var(--ease) forwards;
+}
+@keyframes sweep-in { to { stroke-dashoffset: 0; } }
+
+.scope-beam {
+  opacity: 0;
+  animation: beam 900ms linear forwards;
+}
+@keyframes beam {
+  0%   { opacity: 0; }
+  8%   { opacity: 1; }
+  80%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.scope-cursor {
+  opacity: 0;
+  animation: fade-in 460ms var(--ease) forwards;
+}
+@keyframes fade-in { to { opacity: 1; } }
+
+/* ------------------------------------------------------------- empty states */
+
+.empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  height: 100%;
+  color: var(--dim);
+  font-size: var(--t-micro);
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.empty-mark {
+  width: 34px; height: 34px;
+  border: 1px solid var(--rule);
+  position: relative;
+}
+.empty-mark::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto 0;
+  height: 1px;
+  background: var(--rule);
+  animation: sweep 3.4s linear infinite;
+}
+@keyframes sweep {
+  0%   { transform: translateX(-100%); opacity: 0; }
+  50%  { opacity: 1; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+
+/* ---------------------------------------------------------------- graveyard */
+
+.graveyard {
+  height: 62px;
+  border-top: 1px solid var(--rule);
+  background: var(--bg-panel);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  overflow: hidden;
+}
+.graveyard-label {
+  font-family: var(--font-display), monospace;
+  font-size: var(--t-micro);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--kill);
+  padding: 0 14px;
+  border-right: 1px solid var(--rule);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.graveyard-track {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 0 16px;
+  min-width: 0;
+  overflow: hidden;
+}
+/* Kills shrink and ellipsis rather than scrolling: the motion budget belongs to the
+   scope traces, and a clipped mid-word reason reads as a bug from 5 m. */
+.grave {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: calc(16px * var(--ui));
+  color: var(--dim);
+  white-space: nowrap;
+  animation: grave-in 900ms var(--ease) both;
+}
+.grave-earlier {
+  flex: none;
+  font-size: var(--t-micro);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+  padding-left: 18px;
+  border-left: 1px solid var(--rule);
+}
+.grave-id { flex: none; }
+.grave-why {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes grave-in {
+  0%   { color: var(--kill); text-shadow: 0 0 20px var(--kill); }
+  100% { color: var(--dim); }
+}
+.grave-claim {
+  text-decoration: line-through;
+  text-decoration-color: var(--kill);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grave-id    { color: var(--kill); font-size: var(--t-micro); letter-spacing: 0.14em; }
+.grave-why   { color: var(--dim); font-size: var(--t-small); opacity: 0.75; min-width: 0; }
+
+/* --------------------------------------------------------------------- feed */
+
+.feed-scroll {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+  padding: 8px 0 10px;
+  mask-image: linear-gradient(to bottom, transparent, #000 26px);
+}
+.feed-line {
+  display: grid;
+  grid-template-columns: 74px 16px 1fr;
+  gap: 10px;
+  padding: 4px var(--pad);
+  font-size: var(--t-body);
+  line-height: 1.3;
+  animation: feed-in 380ms var(--ease) both;
+}
+@keyframes feed-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: none; }
+}
+.feed-t     { color: #38455a; font-size: var(--t-small); padding-top: 3px; }
+.feed-glyph { font-weight: 700; text-align: center; }
+.feed-text  { color: var(--text); }
+.feed-agent { color: var(--mid); }
+.feed-text .cid { color: var(--dim); }
+
+.k-hypothesis .feed-glyph { color: var(--motion); }
+.k-experiment .feed-glyph { color: var(--ble); }
+.k-null       .feed-glyph { color: var(--dim); }
+.k-claim      .feed-glyph { color: var(--white); }
+.k-attack     .feed-glyph { color: var(--motion); }
+.k-survived   .feed-glyph { color: var(--echo); text-shadow: 0 0 12px var(--echo); }
+.k-killed     .feed-glyph { color: var(--kill); text-shadow: 0 0 12px var(--kill); }
+.k-system     .feed-glyph { color: var(--dim); }
+
+.k-survived .feed-text { color: var(--white); }
+.k-killed   .feed-text { color: var(--kill); }
+.k-system   .feed-text { color: var(--mid); font-style: italic; }
+.k-null     .feed-text { color: var(--mid); }
+
+/* --------------------------------------------------------------- room strip */
+
+.room-wrap { position: relative; height: 100%; padding: var(--gap); }
+.room-svg  { width: 100%; height: 100%; display: block; }
+
+
+/* the instrument's emission, at range 0 */
+.room-emit { animation: emit 1.8s ease-out infinite; }
+@keyframes emit {
+  0%   { opacity: 0; transform: translateX(0); }
+  25%  { opacity: 0.85; }
+  100% { opacity: 0; transform: translateX(16px); }
+}
+
+.room-box     { animation: fade-in 900ms var(--ease) both; }
+.room-surface,
+.room-device  { animation: rise 700ms var(--ease) both; }
+@keyframes rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.room-ring   { animation: ring 3.2s ease-out infinite; }
+@keyframes ring   { 0% { r: 7;  opacity: 0.85; } 100% { r: 30; opacity: 0; } }
+
+.room-ripple { animation: ripple 2.7s ease-out infinite; }
+@keyframes ripple { 0% { r: 6; opacity: 0.8; } 100% { r: 46; opacity: 0; } }
+
+.room-breath        { animation: fade-in 900ms var(--ease) both; }
+.room-breath-dot    { animation: bpulse 3.5s ease-in-out infinite; }
+@keyframes bpulse   { 0%, 100% { opacity: 0.45; r: 4; } 50% { opacity: 1; r: 7; } }
+
+.room-breath-scroll { animation: bscroll 9s linear infinite; }
+@keyframes bscroll  { to { transform: translateX(calc(-1 * var(--scroll))); } }
+
+/* --------------------------------------------------------------- scrollbars */
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--rule); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
